@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][ValidateSet('On','Off','Build')][string]$Mode
       [string]$GameDir = '',
       [string]$OrigRes = '',
       [string]$OrigKao = '')
-# Mujang (officer) patch (2026-12-20 d: finds the game folder by itself; c: + wateuk skills in rules\Scenario0.dc; b: costs by stat-sum +-10 median; older patched scenarios accepted via AltSHA256): 413 historical officers from ROTK14 + faces + biographies (+ 2 small exe changes so slots 832+ can show one). One On/Off for everything.
+# Mujang (officer) patch (2026-12-24 e: resfiles_01.bin is recognised by the places this patch uses, not by one hash of the whole file, so copies with other face pictures work too; 2026-12-20 d: finds the game folder by itself; c: + wateuk skills in rules\Scenario0.dc; b: costs by stat-sum +-10 median; older patched scenarios accepted via AltSHA256): 413 historical officers from ROTK14 + faces + biographies (+ 2 small exe changes so slots 832+ can show one). One On/Off for everything.
 $ErrorActionPreference = 'Stop'
 $Kit = Split-Path -Parent $MyInvocation.MyCommand.Path
 # find the game folder: -GameDir, else a folder above the kit (kit put inside the game folder), else Steam paths, else ask.
@@ -100,6 +100,36 @@ public static class MJ {
       return BitConverter.ToString(sha.Hash).Replace("-", "");
     }
   }
+  static bool Same(Stream f, long off, byte[] want) { var b = new byte[want.Length]; f.Position = off; Fill(f, b, b.Length); for (int i = 0; i < b.Length; i++) if (b[i] != want[i]) return false; return true; }
+  // off = original length and every place we write still holds the original bytes; on = our length, our bytes, our tail.
+  // Face pictures elsewhere in the file may differ (face editor, other builds); they are never touched. Else: length:<n> / used:<offset> / tail
+  public static string State(string target, string patch, string tailSha) {
+    long ol, nl; var cs = Read(patch, out ol, out nl);
+    using (var f = OpenR(target)) {
+      if (f.Length != ol && f.Length != nl) return "length:" + f.Length;
+      bool on = f.Length == nl;
+      foreach (var c in cs) if (!Same(f, c.Off, on ? c.N : c.O)) return "used:" + c.Off;
+      if (!on) return "off";
+      using (var sha = SHA256.Create()) { f.Position = ol; return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") == tailSha ? "on" : "tail"; }
+    }
+  }
+  // KAODATA.S12 = 12 B header + one bit per face. Only the bits of our faces (orig xor new) are checked and changed.
+  public static string KaoState(byte[] cur, byte[] orig, byte[] neu) {
+    if (cur.Length != orig.Length || neu.Length != orig.Length) return "size";
+    bool on = true, off = true;
+    for (int i = 0; i < cur.Length; i++) {
+      int m = orig[i] ^ neu[i];
+      if (i < 12 && cur[i] != orig[i]) return "header";
+      if ((cur[i] & m) != (neu[i] & m)) on = false;
+      if ((cur[i] & m) != (orig[i] & m)) off = false;
+    }
+    return on ? "on" : off ? "off" : "used";
+  }
+  public static byte[] KaoMake(byte[] cur, byte[] orig, byte[] neu, bool on) {
+    var r = (byte[])cur.Clone();
+    for (int i = 0; i < r.Length; i++) { int m = orig[i] ^ neu[i]; r[i] = (byte)((cur[i] & ~m) | ((on ? neu[i] : orig[i]) & m)); }
+    return r;
+  }
   // write the target into the original (on=false) or patched (on=true) form. Works from any half-written state too:
   // the body beyond the original length is never needed, the tail comes from the kit.
   public static void Apply(string target, string patch, string tail, bool on) {
@@ -147,6 +177,7 @@ if ($Mode -eq 'Build') {
   Copy-Item -LiteralPath $KaoPath -Destination (Join-Path $FaceDir 'KAODATA.new') -Force
   $ko = Get-Sha (Join-Path $FaceDir 'KAODATA.orig'); $kn = Get-Sha (Join-Path $FaceDir 'KAODATA.new')
   "Item,OrigSHA256,NewSHA256`r`nresfiles_01.bin,$oh,$nh`r`nKAODATA.S12,$ko,$kn" | Set-Content -LiteralPath $InfoCsv -Encoding ASCII
+  "File,Size,SHA256`r`nface_patch.bin,$((Get-Item -LiteralPath $PatchBin).Length),$(Get-Sha $PatchBin)`r`nface_tail.bin,$((Get-Item -LiteralPath $TailBin).Length),$(Get-Sha $TailBin)" | Set-Content -LiteralPath (Join-Path $Kit 'face_parts.csv') -Encoding ASCII
   Say "OK: face patch built. resfiles_01 orig $oh new $nh"
   exit 0
 }
@@ -172,10 +203,31 @@ foreach ($r in (Import-Csv -LiteralPath (Join-Path $Kit 'manifest.csv'))) {
 foreach ($k in @('resfiles_01.bin','KAODATA.S12')) { if (-not $info.ContainsKey($k)) { Fail "face_info.csv incomplete" } }
 if (-not (Test-Path -LiteralPath $ResPath)) { Fail "resfiles_01.bin not found. Nothing changed." }
 if (-not (Test-Path -LiteralPath $KaoPath)) { Fail "Data\KAODATA.S12 not found. Nothing changed." }
-$rh = Get-Sha $ResPath; $kh = Get-Sha $KaoPath
+# kit face files must be intact: the result check below is computed from them
+$PartsCsv = Join-Path $Kit 'face_parts.csv'
+if (-not (Test-Path -LiteralPath $PartsCsv)) { Fail "kit file missing: $PartsCsv" }
+$parts = @{}; foreach ($r in (Import-Csv -LiteralPath $PartsCsv)) { $parts[$r.File] = $r }
+foreach ($k in @('face_patch.bin','face_tail.bin')) {
+  if (-not $parts.ContainsKey($k)) { Fail 'face_parts.csv incomplete' }
+  if ((Get-Sha (Join-Path $FaceDir $k)) -ne $parts[$k].SHA256) { Fail "kit file damaged: face\$k. Unzip the kit again. Nothing changed." }
+}
+foreach ($k in @(@('KAODATA.orig','OrigSHA256'),@('KAODATA.new','NewSHA256'))) {
+  if ((Get-Sha (Join-Path $FaceDir $k[0])) -ne $info['KAODATA.S12'].($k[1])) { Fail "kit file damaged: face\$($k[0]). Unzip the kit again. Nothing changed." }
+}
 $resTodo = $false; $kaoTodo = $false
-if ($rh -ne $info['resfiles_01.bin'].$want) { if ($rh -ne $info['resfiles_01.bin'].$from) { Fail "resfiles_01.bin is neither original nor patched (hash $rh). Nothing changed." }; $resTodo = $true }
-if ($kh -ne $info['KAODATA.S12'].$want) { if ($kh -ne $info['KAODATA.S12'].$from) { Fail "KAODATA.S12 is neither original nor patched (hash $kh). Nothing changed." }; $kaoTodo = $true }
+$rs = [MJ]::State($ResPath, $PatchBin, $parts['face_tail.bin'].SHA256)
+if ($rs -ne $Mode.ToLower()) {
+  if ($rs -like 'length:*') { Fail "resfiles_01.bin has an unexpected length ($($rs.Substring(7)) bytes). Faces were added to it or it comes from another version. Nothing changed." }
+  if ($rs -like 'used:*') { Fail "resfiles_01.bin: a place this patch uses (offset $($rs.Substring(5))) is already used by other faces. Nothing changed." }
+  if ($rs -eq 'tail') { Fail 'resfiles_01.bin: the officer faces of this patch were changed after installing. Nothing changed.' }
+  $resTodo = $true
+}
+$kaoO = [IO.File]::ReadAllBytes((Join-Path $FaceDir 'KAODATA.orig')); $kaoN = [IO.File]::ReadAllBytes((Join-Path $FaceDir 'KAODATA.new')); $kaoC = [IO.File]::ReadAllBytes($KaoPath)
+$ks = [MJ]::KaoState($kaoC, $kaoO, $kaoN)
+if ($ks -ne $Mode.ToLower()) {
+  if ($ks -ne 'on' -and $ks -ne 'off') { Fail "Data\KAODATA.S12 is not usable ($ks): face numbers this patch needs are partly in use, or another file format. Nothing changed." }
+  $kaoTodo = $true
+}
 # message files (biographies). msg.csv: File (relative to game folder), OrigSHA256, NewSHA256, AltSHA256 (other known states, ';' separated)
 $msgTodo = @()
 $MsgCsv = Join-Path $Kit 'msg.csv'
@@ -275,18 +327,20 @@ if (-not $resTodo -and -not $kaoTodo -and $scTodo.Count -eq 0 -and $msgTodo.Coun
 # 2) faces (big file first; undo on any failure)
 $on = ($Mode -eq 'On')
 if ($resTodo) {
-  Say 'Updating faces (resfiles_01.bin)...'
-  try { [MJ]::Apply($ResPath, $PatchBin, $TailBin, $on) } catch {
-    Say "ERROR while writing faces: $($_.Exception.Message). Undoing..."
+  Say 'Updating faces (resfiles_01.bin)... (1-3 min)'
+  $resBefore = Get-Sha $ResPath; $resWant = [MJ]::Virtual($ResPath, $PatchBin, $TailBin, $on)
+  $err = ''
+  try { [MJ]::Apply($ResPath, $PatchBin, $TailBin, $on); if ((Get-Sha $ResPath) -ne $resWant) { $err = 'check after writing failed' } } catch { $err = $_.Exception.Message }
+  if ($err) {
+    Say "ERROR while writing faces: $err. Undoing..."
     try { [MJ]::Apply($ResPath, $PatchBin, $TailBin, -not $on) } catch {}
-    if ((Get-Sha $ResPath) -eq $info['resfiles_01.bin'].$from) { Fail 'undone. Nothing changed.' } else { Fail 'undo failed. resfiles_01.bin may be broken.' }
+    if ((Get-Sha $ResPath) -eq $resBefore) { Fail 'undone. Nothing changed.' } else { Fail 'undo failed. resfiles_01.bin may be broken.' }
   }
-  if ((Get-Sha $ResPath) -ne $info['resfiles_01.bin'].$want) { Fail 'resfiles_01.bin check after writing failed.' }
 }
 if ($kaoTodo) {
-  $src = if ($on) { 'KAODATA.new' } else { 'KAODATA.orig' }
-  Copy-Item -LiteralPath (Join-Path $FaceDir $src) -Destination $KaoPath -Force
-  if ((Get-Sha $KaoPath) -ne $info['KAODATA.S12'].$want) { Fail 'KAODATA.S12 check after copy failed.' }
+  $kaoW = [MJ]::KaoMake($kaoC, $kaoO, $kaoN, $on)
+  [IO.File]::WriteAllBytes($KaoPath, $kaoW)
+  if ([MJ]::KaoState([IO.File]::ReadAllBytes($KaoPath), $kaoO, $kaoN) -ne $Mode.ToLower()) { Fail 'KAODATA.S12 check after writing failed.' }
 }
 # 3) scenarios
 $sub = if ($on) { 'new' } else { 'orig' }
