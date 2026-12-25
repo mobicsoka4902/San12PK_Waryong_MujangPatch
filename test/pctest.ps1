@@ -24,7 +24,7 @@ T 'On' ((Run 'On') -eq 0); T 'On result = v1.0.1 result' ((Sha $R) -eq 'BBBCA8E8
 T 'no parser or script error in the log' ($out -notmatch '예상하지 못한'); T 'On again' (((Run 'On') -eq 0) -and $out -match '이미 설치되어 있습니다'); T 'Off' ((Run 'Off') -eq 0); T 'Off result = before' (Same $s0 (Snap))
 # only one scenario differs: refused by default, can be left out
 $p=Join-Path $G 'PK\Scenario\Scenario1.dat'; $b=[IO.File]::ReadAllBytes($p); $b[5000]=$b[5000] -bxor 1; [IO.File]::WriteAllBytes($p,$b); $h1=Sha $p; $s5=Snap
-T 'scenario clash: refused, nothing changed' (((Run 'On') -ne 0) -and $out -match '시나리오만 부딪힙니다' -and (Same $s5 (Snap)))
+T 'scenario clash: refused, nothing changed' (((Run 'On') -ne 0) -and $out -match '시나리오만 겹칩니다' -and (Same $s5 (Snap)))
 T 'left out: installed' (((Run 'On' -Skip) -eq 0) -and $out -match '빼고 설치한 시나리오: Scenario1.dat'); T 'left out: that scenario is untouched' ((Sha $p) -eq $h1)
 T 'left out: Off gives everything back' (((Run 'Off') -eq 0) -and (Same $s5 (Snap))); $b[5000]=$b[5000] -bxor 1; [IO.File]::WriteAllBytes($p,$b)
 # other mods that do not overlap: told, then installed

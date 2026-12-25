@@ -495,7 +495,7 @@ if (Test-Path -LiteralPath $DcPatch) {
 # 1b) tell what was found
 if ($bad.Count) {
   Say ''
-  Say $(if ($isOn) { '[경고] 다른 모드와 부딪히는 곳이 있습니다. 아직 아무것도 바꾸지 않았습니다.' } else { '[경고] 안전하게 뺄 수 없는 파일이 있습니다. 아직 아무것도 바꾸지 않았습니다.' })
+  Say $(if ($isOn) { '[경고] 다른 모드와 겹치는 곳이 있습니다. 아직 아무것도 바꾸지 않았습니다.' } else { '[경고] 안전하게 뺄 수 없는 파일이 있습니다. 아직 아무것도 바꾸지 않았습니다.' })
   foreach ($x in $bad) { Say " - $($x.File)"; Say "     $($x.Why)" }
 }
 if ($note.Count) {
@@ -515,7 +515,7 @@ if ($bad.Count) {
     Say '설치하려면 MujangPatch_Repair.bat 으로 위 파일을 원본으로 바꾼 뒤 MujangPatch_On.bat 을 다시 실행하세요.'
     Say '[주의] 원본으로 바꾸면 다른 모드로 바꾼 얼굴, 시나리오, 열전이 게임에서 사라집니다. 바꾸기 전에 목록을 다시 보여 드리고, 파일은 따로 남겨 둡니다.'
   } else {
-    Say "시나리오만 부딪힙니다. 위 시나리오 $($bad.Count)개를 빼고 나머지만 설치할 수 있습니다."
+    Say "시나리오만 겹칩니다. 위 시나리오 $($bad.Count)개를 빼고 나머지만 설치할 수 있습니다."
     Say '  - 뺀 시나리오는 지금 그대로 남고, 새 무장이 나오지 않습니다.'
     Say '  - 뺀 시나리오가 이 패치와 같은 무장 칸을 쓰고 있으면, 그 무장의 얼굴이나 열전, 특기가 다르게 보일 수 있습니다.'
     if ($SkipScenarios) { $go = $true }
