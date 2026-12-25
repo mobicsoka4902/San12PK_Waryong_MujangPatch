@@ -8,7 +8,7 @@ $Out = Join-Path $Root $Name
 function Fail($m) { Write-Host "ERROR: $m"; exit 1 }
 function Sha($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }
 if (Test-Path -LiteralPath $Out) { Fail "already exists: $Out" }
-$files = @('MujangPatch_On.bat','MujangPatch_Off.bat','mujang.ps1','manifest.csv','msg.csv','exe.csv',
+$files = @('MujangPatch_On.bat','MujangPatch_Off.bat','MujangPatch_Repair.bat','MujangPatch_RepairUndo.bat','mujang.ps1','manifest.csv','msg.csv','exe.csv','face_parts.csv',
   'face\face_patch.bin','face\face_tail.bin','face\face_info.csv','face\KAODATA.orig','face\KAODATA.new','tokgi\dc_patch.bin')
 $man = @(Import-Csv -LiteralPath (Join-Path $Kit 'manifest.csv') | Where-Object { $_.Optional -ne '1' })   # Scenario90/91 = developer test scenarios, not shipped
 $files = @($files | Where-Object { $_ -ne 'manifest.csv' })
