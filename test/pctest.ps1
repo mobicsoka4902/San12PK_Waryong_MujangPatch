@@ -1,5 +1,5 @@
 ﻿# PS 5.1 test of the officer patch v1.0.3 on COPIES only. Real game folder and kit are only read. Works inside -Work.
-param([Parameter(Mandatory=$true)][string]$Real,[Parameter(Mandatory=$true)][string]$PcKit,[Parameter(Mandatory=$true)][string]$OrigRes,[Parameter(Mandatory=$true)][string]$Work)
+param([Parameter(Mandatory=$true)][string]$Real,[Parameter(Mandatory=$true)][string]$PcKit,[Parameter(Mandatory=$true)][string]$OrigRes,[Parameter(Mandatory=$true)][string]$Work,[string]$DwMj='')
 $ErrorActionPreference='Stop'; $me=Split-Path -Parent $MyInvocation.MyCommand.Path
 if (Test-Path -LiteralPath $Work) { throw "work folder exists already: $Work" }
 $G=Join-Path $Work 'game'; $K=Join-Path $Work 'kit'; New-Item -ItemType Directory -Path $G | Out-Null
@@ -7,6 +7,7 @@ $log=Join-Path $me 'pctest_result.txt'; "PS $($PSVersionTable.PSVersion) $(Get-D
 $script:bad=0; function T($n,$ok){ $m=$(if($ok){'PASS '}else{$script:bad++;'FAIL '})+$n; Write-Host $m; Add-Content -LiteralPath $log -Value $m -Encoding UTF8 }
 function Sha($p){ $s=[IO.File]::OpenRead($p); try{ $h=[Security.Cryptography.SHA256]::Create(); ([BitConverter]::ToString($h.ComputeHash($s))).Replace('-','') }finally{$s.Close()} }
 function Run($mode,[switch]$Skip){ $a=@('-Mode',$mode,'-GameDir',$G,'-Yes'); if($Skip){$a+='-SkipScenarios'}; $o=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $K 'mujang.ps1') @a 2>&1 | Out-String; $o=[IO.File]::ReadAllText((Join-Path $K 'face\last_log.txt')); Add-Content -LiteralPath $log -Value "--- $mode exit $LASTEXITCODE`r`n$o" -Encoding UTF8; $script:out=$o; $LASTEXITCODE }
+function Dw($mode){ $o=& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Work 'dw\mujang.ps1') -Mode $mode -GameDir $G -Yes 2>&1 | Out-String; $x=$LASTEXITCODE; Add-Content -LiteralPath $log -Value "--- Deokwang v1.0.0 $mode exit $x`r`n$o" -Encoding UTF8; $script:out=$o; $x }
 function Snap{ $r=@{}; Get-ChildItem -LiteralPath $G -Recurse -File | Where-Object { $_.FullName -notlike '*mujang_repair_backup*' } | ForEach-Object { $r[$_.FullName]=Sha $_.FullName }; $r }
 function Same($a,$b){ if($a.Count -ne $b.Count){return $false}; foreach($k in $a.Keys){ if($a[$k] -ne $b[$k]){ return $false } }; $true }
 Copy-Item -LiteralPath $PcKit -Destination $K -Recurse; Copy-Item -Path (Join-Path (Split-Path -Parent $me) 'kit\*') -Destination $K -Force
@@ -22,6 +23,12 @@ T 'Off on a clean copy (puts exe/dc places back)' ((Run 'Off') -eq 0); $s0=Snap
 T 'Repair: nothing to repair' (((Run 'Repair') -eq 0) -and $out -match '교정할 것이 없습니다' -and (Same $s0 (Snap)))
 T 'On' ((Run 'On') -eq 0); T 'On result = v1.0.1 result' ((Sha $R) -eq 'BBBCA8E8F684E46EDFE85A6912EE513042CF7EFCF5E0954C384F8B2E460519ED')
 T 'no parser or script error in the log' ($out -notmatch '예상하지 못한'); T 'On again' (((Run 'On') -eq 0) -and $out -match '이미 설치되어 있습니다'); T 'Off' ((Run 'Off') -eq 0); T 'Off result = before' (Same $s0 (Snap))
+if ($DwMj) {   # the officer part of the Deokwang patch v1.0.0 must recognise a game that has v1.0.3
+  Copy-Item -LiteralPath $DwMj -Destination (Join-Path $Work 'dw') -Recurse
+  [void](Dw 'Status'); T 'Deokwang: off before' ($out -match 'STATE off')
+  [void](Run 'On'); $sd=Snap; [void](Dw 'Status'); T 'Deokwang: sees v1.0.3 as on' ($out -match 'STATE on'); T 'Deokwang: On again changes nothing' (((Dw 'On') -eq 0) -and (Same $sd (Snap)))
+  T 'Deokwang: Off gives everything back' (((Dw 'Off') -eq 0) -and (Same $s0 (Snap)))
+}
 # only one scenario differs: refused by default, can be left out
 $p=Join-Path $G 'PK\Scenario\Scenario1.dat'; $b=[IO.File]::ReadAllBytes($p); $b[5000]=$b[5000] -bxor 1; [IO.File]::WriteAllBytes($p,$b); $h1=Sha $p; $s5=Snap
 T 'scenario clash: refused, nothing changed' (((Run 'On') -ne 0) -and $out -match '시나리오만 겹칩니다' -and (Same $s5 (Snap)))
