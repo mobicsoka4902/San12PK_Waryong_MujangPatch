@@ -4,7 +4,7 @@
       [string]$OrigKao = '',
       [switch]$Yes, [switch]$SkipScenarios)
 # This file is UTF-8 with BOM: PowerShell 5.1 needs the BOM to read the Korean messages.
-# Mujang (officer) patch (2026-12-25 f: checks every place first and explains clashes with other mods in Korean, scenarios of other mods can be left out; 2026-12-24 e: resfiles_01.bin is recognised by the places this patch uses, not by one hash of the whole file, so copies with other face pictures work too; 2026-12-20 d: finds the game folder by itself; c: + wateuk skills in rules\Scenario0.dc; b: costs by stat-sum +-10 median; older patched scenarios accepted via AltSHA256): 413 historical officers from ROTK14 + faces + biographies (+ 2 small exe changes so slots 832+ can show one). One On/Off for everything.
+# Mujang (officer) patch (2027-01-01 g: face pictures of v1.0.3 and older are recognised (AltSHA256 in face_parts.csv) and replaced by the new ones; 2026-12-25 f: checks every place first and explains clashes with other mods in Korean, scenarios of other mods can be left out; 2026-12-24 e: resfiles_01.bin is recognised by the places this patch uses, not by one hash of the whole file, so copies with other face pictures work too; 2026-12-20 d: finds the game folder by itself; c: + wateuk skills in rules\Scenario0.dc; b: costs by stat-sum +-10 median; older patched scenarios accepted via AltSHA256): 413 historical officers from ROTK14 + faces + biographies (+ 2 small exe changes so slots 832+ can show one). One On/Off for everything.
 $ErrorActionPreference = 'Stop'
 $Kit = Split-Path -Parent $MyInvocation.MyCommand.Path
 # find the game folder: -GameDir, else a folder above the kit (kit put inside the game folder), else Steam paths, else ask.
@@ -103,16 +103,16 @@ public static class MJ {
     }
   }
   static bool Same(Stream f, long off, byte[] want) { var b = new byte[want.Length]; f.Position = off; Fill(f, b, b.Length); for (int i = 0; i < b.Length; i++) if (b[i] != want[i]) return false; return true; }
-  // off = original length and every place we write still holds the original bytes; on = our length, our bytes, our tail.
+  // off = original length and every place we write still holds the original bytes; on = our length, our bytes, our tail; old = the same with the tail of an older version of this patch (oldTailShas, ';' separated).
   // Face pictures elsewhere in the file may differ (face editor, other builds); they are never touched. Else: length:<n> / used:<offset> / tail
-  public static string State(string target, string patch, string tailSha) {
+  public static string State(string target, string patch, string tailSha, string oldTailShas) {
     long ol, nl; var cs = Read(patch, out ol, out nl);
     using (var f = OpenR(target)) {
       if (f.Length != ol && f.Length != nl) return "length:" + f.Length;
       bool on = f.Length == nl;
       foreach (var c in cs) if (!Same(f, c.Off, on ? c.N : c.O)) return "used:" + c.Off;
       if (!on) return "off";
-      using (var sha = SHA256.Create()) { f.Position = ol; return BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "") == tailSha ? "on" : "tail"; }
+      using (var sha = SHA256.Create()) { f.Position = ol; string h = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", ""); return h == tailSha ? "on" : Array.IndexOf((oldTailShas ?? "").Split(';'), h) >= 0 ? "old" : "tail"; }
     }
   }
   // rebuild resfiles_01.bin with the game's own face files (Data\KAO_*.S12). Everything that is not a face picture is kept. src is only read.
@@ -267,7 +267,7 @@ $RepRoot = Join-Path $GameDir 'mujang_repair_backup'
 function Test-Free([string]$p) { try { $t = [IO.File]::Open($p, 'Open', 'ReadWrite', 'None'); $t.Close(); return $true } catch { return $false } }
 if ($Mode -eq 'Repair') {
   Say '파일을 살펴봅니다. 아직 아무것도 바꾸지 않습니다. (1~3분)'
-  $fix = @(); $block = @(); $info1 = Import-Csv -LiteralPath $PartsCsv; $tailSha = ($info1 | Where-Object { $_.File -eq 'face_tail.bin' }).SHA256
+  $fix = @(); $block = @(); $info1 = Import-Csv -LiteralPath $PartsCsv; $tr = $info1 | Where-Object { $_.File -eq 'face_tail.bin' }; $tailSha = $tr.SHA256; $tailOld = [string]$tr.AltSHA256
   foreach ($x in $info1) { if ((Get-Sha (Join-Path $FaceDir $x.File)) -ne $x.SHA256) { Fail "패치 파일이 깨졌습니다: face\$($x.File)  압축을 다시 풀어 주세요. $NC" } }
   $rows = @()
   foreach ($r in (Import-Csv -LiteralPath (Join-Path $Kit 'manifest.csv'))) { if ($r.Optional -ne '1') { $rows += ,@("PK\Scenario\$($r.File)", (Join-Path $Kit "scenario\orig\$($r.File)"), $r) } }
@@ -283,8 +283,8 @@ if ($Mode -eq 'Repair') {
   $kaoO = [IO.File]::ReadAllBytes((Join-Path $FaceDir 'KAODATA.orig')); $kaoN = [IO.File]::ReadAllBytes((Join-Path $FaceDir 'KAODATA.new'))
   $resBad = $false; $kaoBad = $true; $kh = ''
   if (Test-Path -LiteralPath $KaoPath) { $kh = Get-Sha $KaoPath; $kaoBad = @('on','off') -notcontains [MJ]::KaoState([IO.File]::ReadAllBytes($KaoPath), $kaoO, $kaoN) }
-  $rs = [MJ]::State($ResPath, $PatchBin, $tailSha)
-  if (@('on','off') -notcontains $rs) {
+  $rs = [MJ]::State($ResPath, $PatchBin, $tailSha, $tailOld)
+  if (@('on','off','old') -notcontains $rs) {
     $why = [MJ]::CanRebuild($ResPath, (Join-Path $GameDir 'Data'), $PatchBin)
     if ($why) { $block += "resfiles_01.bin : 얼굴 파일을 다시 만들 수 없습니다. 게임의 Data 폴더에 있는 얼굴 파일이 원본과 다르거나, 얼굴 파일이 처음 보는 모양입니다. ($why)" } else { $resBad = $true }
   }
@@ -323,7 +323,7 @@ if ($Mode -eq 'Repair') {
       Say '얼굴 파일을 새로 만드는 중입니다...'
       if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new }
       [MJ]::Rebuild($ResPath, (Join-Path $GameDir 'Data'), $new, $PatchBin)
-      if ([MJ]::State($new, $PatchBin, $tailSha) -ne 'off') { throw '다시 만든 얼굴 파일도 맞지 않습니다. Data 폴더의 얼굴 파일도 바뀌어 있습니다.' }
+      if ([MJ]::State($new, $PatchBin, $tailSha, $tailOld) -ne 'off') { throw '다시 만든 얼굴 파일도 맞지 않습니다. Data 폴더의 얼굴 파일도 바뀌어 있습니다.' }
       $list += [pscustomobject]@{ File = 'resfiles_01.bin'; Before = (Get-Sha $ResPath); After = (Get-Sha $new) }
     }
     foreach ($x in $fix) {   # copy every present file first
@@ -412,7 +412,7 @@ foreach ($r in (Import-Csv -LiteralPath (Join-Path $Kit 'manifest.csv'))) {
 }
 # faces
 $resTodo = $false; $kaoTodo = $false; $resBefore = ''
-$rs = [MJ]::State($ResPath, $PatchBin, $parts['face_tail.bin'].SHA256)
+$rs = [MJ]::State($ResPath, $PatchBin, $parts['face_tail.bin'].SHA256, [string]$parts['face_tail.bin'].AltSHA256)   # old = installed by an older version of this patch
 if ($rs -like 'length:*') { Clash 'fix' 'resfiles_01.bin' "얼굴 파일의 크기가 다릅니다($($rs.Substring(7))바이트). 얼굴을 더하는 모드나 얼굴에디터로 바뀐 파일로 보입니다." }
 elseif ($rs -like 'used:*') { Clash 'fix' 'resfiles_01.bin' "이 패치가 쓸 얼굴 번호를 다른 얼굴이 이미 쓰고 있습니다. (자리 $($rs.Substring(5)))" }
 elseif ($rs -eq 'tail') { Clash 'fix' 'resfiles_01.bin' '이 패치가 넣은 무장 얼굴이 설치한 뒤에 다른 그림으로 바뀌었습니다.' }
@@ -421,7 +421,8 @@ elseif ($rs -ne $Mode.ToLower()) {
   if (-not (Test-Free $ResPath)) { $busy += 'resfiles_01.bin' }
   $resBefore = Get-Sha $ResPath
   # 70DDEC55... = the game's own pictures; the kit was made on a copy with five other pictures
-  if ($isOn -and @($info['resfiles_01.bin'].OrigSHA256, '70DDEC5583DA0B450D2FF77C92F4808AC5B75AB4CA1DFC65FD39745D1448DEAA') -notcontains $resBefore) { $note += 'resfiles_01.bin : 얼굴 그림이 원본과 다릅니다. 이 패치가 쓰는 자리가 아니라서 그 그림은 그대로 남습니다.' }
+  if ($isOn -and $rs -eq 'old') { Say '이 패치의 예전 판이 깔려 있습니다. 무장 얼굴을 잘린 그림을 고친 새 얼굴로 바꿉니다.' }
+  elseif ($isOn -and @($info['resfiles_01.bin'].OrigSHA256, '70DDEC5583DA0B450D2FF77C92F4808AC5B75AB4CA1DFC65FD39745D1448DEAA') -notcontains $resBefore) { $note += 'resfiles_01.bin : 얼굴 그림이 원본과 다릅니다. 이 패치가 쓰는 자리가 아니라서 그 그림은 그대로 남습니다.' }
 }
 if (-not (Test-Path -LiteralPath $KaoPath)) { Clash 'fix' 'Data\KAODATA.S12' '파일이 없습니다.' }
 else {
@@ -549,7 +550,9 @@ if ($resTodo) {
   if ($err) {
     Say "얼굴 파일을 쓰다가 오류가 났습니다: $err 되돌리는 중..."
     try { [MJ]::Apply($ResPath, $PatchBin, $TailBin, -not $on) } catch {}
-    if ((Get-Sha $ResPath) -eq $resBefore) { Fail "원래대로 되돌렸습니다. $NC" } else { Fail '되돌리지 못했습니다. resfiles_01.bin 이 깨졌을 수 있습니다. 스팀의 파일 무결성 검사는 다른 모드까지 지울 수 있으니 먼저 만든 사람에게 알려 주세요.' }
+    if ((Get-Sha $ResPath) -eq $resBefore) { Fail "원래대로 되돌렸습니다. $NC" }
+    $rs2 = ''; try { $rs2 = [MJ]::State($ResPath, $PatchBin, $parts['face_tail.bin'].SHA256, [string]$parts['face_tail.bin'].AltSHA256) } catch {}
+    if ($rs -eq 'old' -and @('on','off') -contains $rs2) { Fail '얼굴 파일은 깨지지 않았지만 무장패치의 얼굴만 처음 상태와 다릅니다. 게임과 얼굴에디터를 끄고 같은 파일을 다시 실행하면 이어서 합니다.' } else { Fail '되돌리지 못했습니다. resfiles_01.bin 이 깨졌을 수 있습니다. 스팀의 파일 무결성 검사는 다른 모드까지 지울 수 있으니 먼저 만든 사람에게 알려 주세요.' }
   }
 }
 if ($kaoTodo) {
@@ -587,7 +590,7 @@ if ($dcTodo) {
   if ([TK]::State($DcPath, $DcPatch) -ne $Mode.ToLower()) { Fail 'rules\Scenario0.dc 를 쓴 뒤 확인이 맞지 않습니다. 다시 실행하면 이어서 합니다.' }
 }
 if ($on) {
-  Say "설치가 끝났습니다. (얼굴 $(if($resTodo){'넣음'}else{'이미 있음'}), 시나리오 $($scTodo.Count)개, 열전 $($msgTodo.Count)개, 실행 파일 $($exeTodo.Count)곳, 특기 $(if($dcTodo){'넣음'}else{'이미 있음'}))"
+  Say "설치가 끝났습니다. (얼굴 $(if($rs -eq 'old'){'새 그림으로 바꿈'}elseif($resTodo){'넣음'}else{'이미 있음'}), 시나리오 $($scTodo.Count)개, 열전 $($msgTodo.Count)개, 실행 파일 $($exeTodo.Count)곳, 특기 $(if($dcTodo){'넣음'}else{'이미 있음'}))"
   if ($skip.Count) { Say "빼고 설치한 시나리오: $($skip -join ', ')" }
   Say '새 무장은 새로 시작한 게임에 나옵니다. 빼려면 MujangPatch_Off.bat 을 실행하세요.'
 } else {
