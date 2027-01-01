@@ -28,7 +28,7 @@ if ($OldKit) {   # a game that has v1.0.3 must become the same as a fresh v1.0.4
   function Old($mode){ [void](& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Work 'old\mujang.ps1') -Mode $mode -GameDir $G -Yes 2>&1 | Out-String); $LASTEXITCODE }
   T 'v1.0.3: installed' ((Old 'On') -eq 0); T 'v1.0.3: face file as released' ((Sha $R) -eq 'BBBCA8E8F684E46EDFE85A6912EE513042CF7EFCF5E0954C384F8B2E460519ED'); $so=Snap
   T 'over v1.0.3: Repair has nothing to do' (((Run 'Repair') -eq 0) -and $out -match '교정할 것이 없습니다' -and (Same $so (Snap)))
-  T 'over v1.0.3: On' (((Run 'On') -eq 0) -and $out -match '새 그림으로 바꿈' -and $out -notmatch '\[알림\] 다른 모드가 바꾼 곳'); T 'over v1.0.3: same as a fresh v1.0.4' (Same $s104 (Snap))
+  T 'over v1.0.3: On' (((Run 'On') -eq 0) -and $out -match '새 그림으로 바꿈' -and $out -notmatch '(?m)^\s*[-!] *(resfiles_01\.bin|S12MSG03)'); T 'over v1.0.3: same as a fresh v1.0.4' (Same $s104 (Snap))
   T 'over v1.0.3: On again' (((Run 'On') -eq 0) -and $out -match '이미 설치되어 있습니다'); T 'over v1.0.3: Off gives everything back' (((Run 'Off') -eq 0) -and (Same $s0 (Snap)))
   T 'v1.0.3 on, v1.0.4 Off: everything back' (((Old 'On') -eq 0) -and ((Run 'Off') -eq 0) -and (Same $s0 (Snap)))
 }
