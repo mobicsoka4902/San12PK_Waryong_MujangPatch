@@ -1,5 +1,5 @@
-﻿# PS 5.1 test of the officer patch v1.0.3 on COPIES only. Real game folder and kit are only read. Works inside -Work.
-param([Parameter(Mandatory=$true)][string]$Real,[Parameter(Mandatory=$true)][string]$PcKit,[Parameter(Mandatory=$true)][string]$OrigRes,[Parameter(Mandatory=$true)][string]$Work,[string]$DwMj='')
+﻿# PS 5.1 test of the officer patch v1.0.4 on COPIES only. Real game folder and kit are only read. Works inside -Work.
+param([Parameter(Mandatory=$true)][string]$Real,[Parameter(Mandatory=$true)][string]$PcKit,[Parameter(Mandatory=$true)][string]$OrigRes,[Parameter(Mandatory=$true)][string]$Work,[string]$DwMj='',[string]$OldKit='')
 $ErrorActionPreference='Stop'; $me=Split-Path -Parent $MyInvocation.MyCommand.Path
 if (Test-Path -LiteralPath $Work) { throw "work folder exists already: $Work" }
 $G=Join-Path $Work 'game'; $K=Join-Path $Work 'kit'; New-Item -ItemType Directory -Path $G | Out-Null
@@ -21,12 +21,21 @@ $R=Join-Path $G 'resfiles_01.bin'; Copy-Item -LiteralPath $OrigRes -Destination 
 Get-ChildItem -LiteralPath $Work -Recurse -File | ForEach-Object { $_.IsReadOnly=$false }
 T 'Off on a clean copy (puts exe/dc places back)' ((Run 'Off') -eq 0); $s0=Snap
 T 'Repair: nothing to repair' (((Run 'Repair') -eq 0) -and $out -match '교정할 것이 없습니다' -and (Same $s0 (Snap)))
-T 'On' ((Run 'On') -eq 0); T 'On result = v1.0.1 result' ((Sha $R) -eq 'BBBCA8E8F684E46EDFE85A6912EE513042CF7EFCF5E0954C384F8B2E460519ED')
+T 'On' ((Run 'On') -eq 0); $s104=Snap; $newRes=Sha $R; $m="INFO resfiles_01.bin after On = $newRes"; Write-Host $m; Add-Content -LiteralPath $log -Value $m -Encoding UTF8; T 'On result = face_info.csv' ($newRes -eq (Import-Csv -LiteralPath (Join-Path $K 'face\face_info.csv') | Where-Object { $_.Item -eq 'resfiles_01.bin' }).NewSHA256)
 T 'no parser or script error in the log' ($out -notmatch '예상하지 못한'); T 'On again' (((Run 'On') -eq 0) -and $out -match '이미 설치되어 있습니다'); T 'Off' ((Run 'Off') -eq 0); T 'Off result = before' (Same $s0 (Snap))
-if ($DwMj) {   # the officer part of the Deokwang patch v1.0.0 must recognise a game that has v1.0.3
+if ($OldKit) {   # a game that has v1.0.3 must become the same as a fresh v1.0.4, and must come off cleanly
+  Copy-Item -LiteralPath $OldKit -Destination (Join-Path $Work 'old') -Recurse
+  function Old($mode){ [void](& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Work 'old\mujang.ps1') -Mode $mode -GameDir $G -Yes 2>&1 | Out-String); $LASTEXITCODE }
+  T 'v1.0.3: installed' ((Old 'On') -eq 0); T 'v1.0.3: face file as released' ((Sha $R) -eq 'BBBCA8E8F684E46EDFE85A6912EE513042CF7EFCF5E0954C384F8B2E460519ED'); $so=Snap
+  T 'over v1.0.3: Repair has nothing to do' (((Run 'Repair') -eq 0) -and $out -match '교정할 것이 없습니다' -and (Same $so (Snap)))
+  T 'over v1.0.3: On' (((Run 'On') -eq 0) -and $out -match '새 그림으로 바꿈' -and $out -notmatch '(?m)^\s*[-!] *(resfiles_01\.bin|S12MSG03)'); T 'over v1.0.3: same as a fresh v1.0.4' (Same $s104 (Snap))
+  T 'over v1.0.3: On again' (((Run 'On') -eq 0) -and $out -match '이미 설치되어 있습니다'); T 'over v1.0.3: Off gives everything back' (((Run 'Off') -eq 0) -and (Same $s0 (Snap)))
+  T 'v1.0.3 on, v1.0.4 Off: everything back' (((Old 'On') -eq 0) -and ((Run 'Off') -eq 0) -and (Same $s0 (Snap)))
+}
+if ($DwMj) {   # the officer part of the Deokwang patch v1.0.0 must recognise a game that has v1.0.4
   Copy-Item -LiteralPath $DwMj -Destination (Join-Path $Work 'dw') -Recurse
   [void](Dw 'Status'); T 'Deokwang: off before' ($out -match 'STATE off')
-  [void](Run 'On'); $sd=Snap; [void](Dw 'Status'); T 'Deokwang: sees v1.0.3 as on' ($out -match 'STATE on'); T 'Deokwang: On again changes nothing' (((Dw 'On') -eq 0) -and (Same $sd (Snap)))
+  [void](Run 'On'); $sd=Snap; [void](Dw 'Status'); T 'Deokwang: sees v1.0.4 as on' ($out -match 'STATE on'); T 'Deokwang: On again changes nothing' (((Dw 'On') -eq 0) -and (Same $sd (Snap)))
   T 'Deokwang: Off gives everything back' (((Dw 'Off') -eq 0) -and (Same $s0 (Snap)))
 }
 # only one scenario differs: refused by default, can be left out
